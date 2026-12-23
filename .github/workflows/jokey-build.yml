@@ -5,7 +5,7 @@ on:
   push:
     branches: [main, master]
     paths:
-      - 'JOKEY-Autonomous-AI.zip'
+      - 'JOKEY-Autonomous-AI-fixed.zip'
       - '.github/workflows/jokey-build.yml'
 
 permissions:
