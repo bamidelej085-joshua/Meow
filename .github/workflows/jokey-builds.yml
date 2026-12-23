@@ -1,0 +1,86 @@
+name: Build JOKEY APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Unpack the project
+        id: unpack
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP=$(ls FloatingHelper*.zip 2>/dev/null | head -n 1 || true)
+          rm -rf project
+          mkdir project
+          if [ -n "$ZIP" ]; then
+            echo "Unzipping: $ZIP"
+            unzip -q "$ZIP" -d project
+          elif [ -f settings.gradle ]; then
+            echo "Using project files at the repo root"
+            cp -r app gradle build.gradle settings.gradle gradle.properties project/ 2>/dev/null || true
+          else
+            echo "::error::No FloatingHelper*.zip at the repo root. Upload FloatingHelper.zip to the top level of the repo."
+            exit 1
+          fi
+          if [ -f project/settings.gradle ]; then
+            DIR=project
+          else
+            FOUND=$(find project -mindepth 2 -maxdepth 2 -name settings.gradle | head -n 1 || true)
+            if [ -z "$FOUND" ]; then
+              echo "::error::settings.gradle was not found inside the zip."
+              exit 1
+            fi
+            DIR=$(dirname "$FOUND")
+          fi
+          echo "Gradle project folder: $DIR"
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install the Android SDK pieces that are missing
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "Using SDK at $SDK"
+          if [ -d "$SDK/platforms/android-34" ] && [ -d "$SDK/build-tools/34.0.0" ]; then
+            echo "Platform 34 and build tools 34.0.0 are already installed."
+            exit 0
+          fi
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SM" ]; then
+            SM=$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager | head -n 1)
+          fi
+          yes | "$SM" --licenses > /dev/null 2>&1 || true
+          "$SM" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Set up Gradle 8.2.1
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.2.1
+
+      - name: Build the debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "${{ steps.unpack.outputs.dir }}"
+          gradle --no-daemon clean assembleDebug
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: JOKEY-debug-apk
+          path: ${{ steps.unpack.outputs.dir }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
